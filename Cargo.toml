@@ -1,0 +1,11 @@
+[package]
+name = "spotifree"
+version = "0.1.0"
+edition = "2024"
+description = "Ad remover for the Spotify desktop client (Linux/Mac)"
+license = "MIT"
+repository = "https://github.com/damar-glh/spotifree"
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+fancy-regex = "0.14"
