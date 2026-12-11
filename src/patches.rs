@@ -134,6 +134,33 @@ pub fn ad_patches() -> Vec<NamedPatch> {
             min_version: Some("1.3.3.1"),
             max_version: None,
         },
+        // Not from SpotX's table — found by inspecting the live bundle on
+        // Spotify 1.2.95.453 directly: `hptoFetch` above targets a later
+        // code shape (`i?.hpto` behind `.useMemo`) that doesn't exist yet
+        // on this build; here the same fetch-trigger is `i?.()` behind a
+        // renamed memo hook. Anchored on the stable `fetchAndSetHomeAd:`
+        // property name with a backreference to the var it's bound to, so
+        // it only touches that exact call, not any other `x?.()` in the
+        // bundle. Self-gating by shape, so left version-unbounded: it's a
+        // no-op (not a false match) once the shape changes.
+        NamedPatch {
+            name: "homeAdFetchGate",
+            patch: Patch::Regex(
+                Regex::new(
+                    r"\{fetchAndSetHomeAd:(\w+)\}=\(0,[\w$]+\.[\w$]+\)\(\)[^;]*?\(\(\)=>(!\w+&&\1\?\.\(\))\)",
+                )
+                .unwrap(),
+                Box::new(|c| {
+                    let whole = c.get(0).unwrap();
+                    let inner = c.get(2).unwrap();
+                    let prefix = &whole.as_str()[..inner.start() - whole.start()];
+                    let suffix = &whole.as_str()[inner.end() - whole.start()..];
+                    format!("{prefix}false{suffix}")
+                }),
+            ),
+            min_version: None,
+            max_version: None,
+        },
         // --- feature-flag flips ---
         flag(
             "enableAdFeedbackHomeFree",
@@ -392,6 +419,26 @@ mod tests {
             r#"fetchAndSetHomeAd:(0,e.useMemo)(()=>false?async()=>{}:null"#
         );
         assert_eq!(report, vec![("hptoFetch", 1)]);
+    }
+
+    #[test]
+    fn home_ad_fetch_gate_disables_fetch_but_keeps_other_hooks() {
+        // Exact shape found in Spotify 1.2.95.453's home-ads-container.js.
+        let input = r#"{fetchAndSetHomeAd:i}=(0,b.b)(),s=(0,eM.n)(),r=(0,eP.$)(),[n,o]=(0,a.useState)(),l=(0,S.K)(()=>!t&&i?.());"#;
+        let (out, report) = patch_js(input, None);
+        assert_eq!(
+            out,
+            r#"{fetchAndSetHomeAd:i}=(0,b.b)(),s=(0,eM.n)(),r=(0,eP.$)(),[n,o]=(0,a.useState)(),l=(0,S.K)(()=>false);"#
+        );
+        assert_eq!(report, vec![("homeAdFetchGate", 1)]);
+    }
+
+    #[test]
+    fn home_ad_fetch_gate_does_not_touch_unrelated_optional_calls() {
+        let input = "let x = foo?.(); let y = bar?.();";
+        let (out, report) = patch_js(input, None);
+        assert_eq!(out, input);
+        assert!(report.is_empty());
     }
 
     #[test]
