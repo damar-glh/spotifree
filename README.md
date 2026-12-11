@@ -12,20 +12,47 @@
 ## What it does
 
 Spotify's desktop app ships `xpui.spa` — a zip archive containing the Electron
-UI bundle (`xpui.js` and friends). That bundle has JS logic that decides when
-to hit the ad endpoints and show ad slots. `spotifree` extracts `xpui.spa`,
-runs a small set of regex patches over every `.js` entry to defang that logic,
-and writes the archive back in place:
+UI bundle (`xpui.js` and dozens of chunk files). That bundle has JS logic that
+decides when to hit ad endpoints, show ad slots, and gates a lot of ad
+behavior behind remote-config feature flags (`"<description>",default:!0`).
+`spotifree` extracts `xpui.spa`, runs a patch table over every `.js` entry to
+defang that logic, and writes the archive back in place. Patches are ported
+from [SpotX-Bash](https://github.com/SpotX-Official/SpotX-Bash)'s table and
+are version-gated the same way it gates them, against the installed
+`spotify --version`:
 
-| Patch | What it does |
-|---|---|
-| `adConfig` | `/v2/config` → `/config` |
-| `adsX2` | `}/ads` → `}/abs`, breaking the ad request path |
-| `adsBillboard` | disables the billboard/leaderboard ad slot condition |
-| `adsEmptyBlock` | forces the `adsEnabled` flag to stay true |
+- **Endpoint/flag patches**: `adConfig`, `adsX`, `adsX2`, `adsBillboardLegacy`,
+  `adsEmptyBlock`, `leavebehinds`, `hptoFetch` — break or redirect specific
+  ad request paths and force a couple of legacy flags.
+- **Feature-flag flips**: ~20 entries (e.g. `enableEmbeddedAdHtmlDisplay`,
+  `enableLeaderboardEmptySlotHandling`, `enableSponsoredBy`,
+  `useAdsSurfaceStateForAdOrchestration`) that flip a specific remote-config
+  default from its ad-enabling value to the opposite. Several target version
+  ranges above the client version at the time this was written, so they're
+  no-ops today but activate automatically once Spotify updates into their
+  range — no re-porting needed for those.
+
+A patch that doesn't match anything just reports 0 occurrences; it isn't an
+error. **Spotify's ad system evolves — on very recent client builds, the set
+of patches that actually match may be thin**, because Spotify keeps moving ad
+logic into new mechanisms. This mirrors reality in SpotX-Bash itself, not a
+limitation unique to this port.
 
 A `.bak` copy of the original `xpui.spa` is kept the first time you run it, so
-`--restore` can always put Spotify back to stock.
+`--restore` can always put Spotify back to stock. Patches always apply to a
+copy of that pristine original, never to the output of a previous run, so
+running `spotifree` repeatedly is safe and idempotent.
+
+### Snap installs
+
+If Spotify is installed via snap, its files are mounted read-only, so
+`xpui.spa` can't be edited in place. `spotifree` detects this, copies the
+mounted snap to a writable location under `~/.local/share/spotifree/snap/`
+(one-time per revision), patches the copy, and hands it to Spotify via
+`sudo snap try <dir>` — which will prompt for your password interactively, so
+run `spotifree` directly in a terminal for this to work. `spotifree --restore`
+runs `sudo snap revert spotify` to undo it. A `snap refresh` will swap back to
+the stock mounted revision, so re-run `spotifree` after any Spotify update.
 
 ## Install
 
@@ -52,13 +79,6 @@ spotifree --help
 Restart Spotify after patching for the changes to take effect. If Spotify
 auto-updates, it will overwrite `xpui.spa` and you'll need to run
 `spotifree` again.
-
-## Why patches can stop matching
-
-Spotify ships new client builds often, and these patches target specific
-strings in the current minified JS. If a future version changes that JS
-enough, a patch may stop matching — `spotifree` just reports 0 occurrences
-for it rather than failing.
 
 ## Disclaimer
 
